@@ -1,7 +1,8 @@
 """Loot Crash Bot - main entry point.
 
 Monitors 8 sites for crash-price deals (90%+ off OR under Rs 99,
-pan-India only) and auto-posts them to a Telegram channel.
+pan-India only, ANY product category) and auto-posts them to a
+Telegram channel.
 
 Run:  python bot.py
   - Polling mode by default (recommended on Railway free tier).
@@ -39,11 +40,23 @@ MAX_NEW_PER_ROUND = 5  # don't flood the channel in one round
 
 
 async def check_once(app: Application, dedup: Dedup) -> list[dict]:
-    """Run one check round (blocking HTTP in a thread). Returns new deals."""
+    """Run one check round (blocking HTTP in a thread). Returns new deals.
+
+    Query rotation (all categories, v1.1): each round checks only
+    QUERIES_PER_ROUND terms (default 8 of 28), rotating round-robin
+    via dedup.next_round(), so all 28 terms are covered over 4
+    rounds (~8 min at a 2-min interval) without one round trying
+    all 28 and timing out. The round number is persisted in the
+    dedup DB, so rotation survives a bot restart.
+    """
+    round_no = dedup.next_round()
+    queries = config.queries_for_round(round_no)
+    log.info("round %d: checking queries %s", round_no, queries)
+
     def _run() -> list[dict]:
         found: list[dict] = []
         for checker in ALL_CHECKERS:
-            for query in config.SEARCH_QUERIES:
+            for query in queries:
                 try:
                     deals = checker(
                         query,
@@ -125,7 +138,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "🔥 Loot Crash Bot is running.\n"
         "I post crash-price deals (90%+ off or under Rs 99, "
-        "pan-India only) to the channel every "
+        "pan-India only, any product category) to the channel every "
         f"{config.CHECK_INTERVAL_MINUTES} minutes.\n"
         "Commands: /check (run one check now), /test (post a sample deal)."
     )

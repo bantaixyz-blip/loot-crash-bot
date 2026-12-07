@@ -58,6 +58,47 @@ only. Change with `MIN_DISCOUNT` / `MAX_PRICE_INR` in Railway.
 No deal is reposted within 24 hours (`DEDUP_HOURS`, SQLite
 `posted.db`).
 
+## All categories — any product, not just electronics
+
+The bot used to search only 7 terms (earphones, usb cable, …),
+so a 95%-off shoe or mixer would never be seen. Since v1.1
+(7 Dec 2026) it searches **28 broad terms across all categories**:
+
+- **Electronics:** earphones, usb cable, mobile charger, smartwatch,
+  bluetooth speaker, power bank, mouse, keyboard
+- **Fashion:** shoes, tshirt, kurti, saree, sunglasses, handbag
+- **Home & kitchen:** mixer grinder, pressure cooker, bedsheet,
+  water bottle, wall sticker, lamp
+- **Beauty / personal care:** earrings, shampoo, perfume
+- **Toys / sports:** toy, football
+- **Baby / home essentials / stationery:** diaper, soap, notebook
+
+Every search is sorted price-ascending, so the cheapest (most
+discounted) listings surface first — that is effectively the
+clearance surface for that category.
+
+**Query rotation — why one round does not check all 28 terms:**
+a full round already takes ~4 min (sites are slow / rate-limit),
+and the scheduler fires every 2 min, so checking all 28 terms in
+one round would time out and overlap. Instead each round checks
+**8 terms** (`QUERIES_PER_ROUND`, changeable in Railway Variables),
+rotating round-robin by a round counter persisted in the dedup
+database (`Dedup.next_round()`): round 0 → terms 0–7, round 1 →
+8–15, round 2 → 16–23, round 3 → 24–27, round 4 → back to 0–7.
+All 28 terms are covered over 4 rounds (~8 min at a 2-min
+interval), with no repeats inside a round and no deal reposted
+within 24 hours. A category is therefore checked at least once
+every ~8 minutes, not every 2 minutes — that is the trade-off
+for covering all categories without timing out.
+
+**No separate deals/clearance page:** evaluated 7 Dec 2026 and
+deliberately not added. Flipkart's offers page is JS-rendered
+(no product links in the HTML the bot reads), Amazon Today's
+Deals 503-blocks bots (verified live), and Meesho has no public
+clearance URL. The price-ascending search per category already
+finds the cheapest listings, which is the same signal a
+clearance page would give.
+
 ## ⚠️ Amazon warning — read this before expecting Amazon deals
 
 In real testing on 7 Dec 2026, **every Amazon.in page returned
@@ -218,13 +259,18 @@ option, but needs a card and approval can be slow.
    - `EARNKARO_API_TOKEN` = your EarnKaro Bearer Token
      (EarnKaro.com > Profile > Account Settings > Developer /
      API Token — see "EarnKaro auto-conversion" above)
-   - (Optional) `CHECK_INTERVAL_MINUTES` = `5`
+   - (Optional) `CHECK_INTERVAL_MINUTES` = `2` (production value
+     since 7 Dec 2026; a round takes ~4 min, so 2-min scheduling
+     may skip some runs while a round is still going — expected)
+   - (Optional) `QUERIES_PER_ROUND` = `8` — how many of the 28
+     all-category search terms each round checks (see
+     "All categories" above; 4 rounds cover all 28 terms)
    - Leave `PINCODE` empty — not used in v1.
    - Leave `AMAZON_TAG` blank until you have a direct Amazon
      Associates tag; it is only a fallback if EarnKaro fails.
 5. Deploy. In the logs you should see:
-   `Loot Crash Bot starting: channel=@LootCrashIndia, interval=5m,
-   filter=90% off or <=Rs 99, pan-India only`
+   `Loot Crash Bot starting: channel=@LootCrashIndia, interval=2m,
+   filter=90% off or <=Rs 99, pan-India only, earnkaro=on`
 6. DM your bot `/start` — it should reply. Then `/test` — it
    should post the sample deal to the channel. If `/test` works,
    the whole chain (bot → channel → formatting) works.
@@ -305,7 +351,8 @@ the Buy link; mocked failure → falls back to the original link.
 | Problem | What to do |
 |---|---|
 | Bot doesn't reply to `/start` | Wrong token in Railway Variables, or bot not started. Redeploy, check logs. |
-| `/test` works but no auto posts | Normal on quiet days — the filter is strict (90%+ / under ₹99, pan-India only). Run `/check` and watch the logs. |
+| `/test` works but no auto posts | Normal on quiet days — the filter is strict (90%+ / under ₹99, pan-India only). Run `/check` and watch the logs. Also note rotation: each round checks only 8 of the 28 terms, so a category is re-checked about every 8 minutes, not every 2. |
+| A category never seems to post | Check the logs for that round's query list (`round N: checking queries [...]`). All 28 terms are covered over 4 rounds; if a term's site is blocked (403/503) that round returns nothing for it. |
 | "Bot is not an admin" / post fails | Re-add the bot as channel admin with Post Messages on. |
 | Amazon returns nothing | Expected — 503 rate-limit (see Amazon warning). Other sites still post. Wait, don't check faster. |
 | Zepto / Blinkit / Minutes return nothing | Expected in v1 — hyperlocal deals are skipped by the pan-India rule. Flipkart / Meesho / Amazon are the posting sites in v1. |

@@ -18,7 +18,46 @@ class Dedup:
             "CREATE TABLE IF NOT EXISTS posted "
             "(url TEXT PRIMARY KEY, posted_at REAL)"
         )
+        # Tiny key/value table for the query-rotation round counter
+        # (see next_round). Survives restarts in the same deployment,
+        # unlike an in-memory counter; if the DB is ever wiped the
+        # counter simply restarts at round 0 - rotation still works.
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS meta "
+            "(key TEXT PRIMARY KEY, value TEXT)"
+        )
         self._conn.commit()
+
+    def next_round(self) -> int:
+        """Return the current round number, then advance it by one.
+
+        Used by bot.py to pick which SEARCH_QUERIES subset to check
+        this round (config.queries_for_round). Deterministic
+        round-robin: round 0 -> terms 0-7, round 1 -> 8-15, etc.
+        """
+        row = self._conn.execute(
+            "SELECT value FROM meta WHERE key = 'round_no'"
+        ).fetchone()
+        try:
+            current = int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            current = 0
+        self._conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('round_no', ?)",
+            (str(current + 1),),
+        )
+        self._conn.commit()
+        return current
+
+    def peek_round(self) -> int:
+        """Current round number without advancing it (tests / logs)."""
+        row = self._conn.execute(
+            "SELECT value FROM meta WHERE key = 'round_no'"
+        ).fetchone()
+        try:
+            return int(row[0]) if row else 0
+        except (TypeError, ValueError):
+            return 0
 
     def seen_recently(self, url: str) -> bool:
         """True if this URL was posted within the dedup window."""

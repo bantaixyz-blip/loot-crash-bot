@@ -161,6 +161,37 @@ def main() -> None:
                     "deal": url}
             print("EarnKaro OK (mocked fallback): "
                   '{"deal": url} tried after convert_only.')
+        # --- 5. All-category query rotation (v1.1) ---
+        # 28 terms, 8 per round: rounds 0-3 must cover all 28 terms
+        # exactly once, with no repeats inside a round, and round 4
+        # must start over at term 0. Also the dedup round counter
+        # must advance (persisted in SQLite) and drive the rotation.
+        from dedup import Dedup as _Dedup
+        assert len(config.SEARCH_QUERIES) == 28, (
+            f"expected 28 search terms, got {len(config.SEARCH_QUERIES)}")
+        assert config.QUERIES_PER_ROUND == 8
+        seen: list[str] = []
+        for r in range(4):
+            qs = config.queries_for_round(r)
+            assert len(qs) == (8 if r < 3 else 4), (
+                f"round {r} should have {8 if r < 3 else 4} queries, got {len(qs)}")
+            assert len(set(qs)) == len(qs), f"round {r} repeats a query"
+            seen.extend(qs)
+        assert sorted(seen) == sorted(config.SEARCH_QUERIES), (
+            "rounds 0-3 must cover all 28 terms exactly once")
+        assert config.queries_for_round(4) == config.queries_for_round(0), (
+            "round 4 must wrap back to round 0's terms")
+        d = _Dedup(":memory:")
+        assert d.peek_round() == 0
+        assert d.next_round() == 0 and d.next_round() == 1
+        assert d.peek_round() == 2
+        # Dedup behaviour unchanged: mark/seen still works.
+        d.mark_posted(sample_deal()["url"])
+        assert d.seen_recently(sample_deal()["url"])
+        print("Rotation OK: 28 terms, 8/round, rounds 0-3 cover all "
+              "terms once, round 4 wraps; dedup round counter works.")
+        print("Categories OK: " + ", ".join(
+            sorted(set(config.SEARCH_QUERIES))))
         return
 
     if args.all:
