@@ -1,0 +1,33 @@
+name: Extract bot zip
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip and commit extracted files
+        run: |
+          unzip -o loot-crash-bot.zip
+          rm -f loot-crash-bot.zip
+          rm -rf __MACOSX
+          if [ ! -f bot.py ]; then
+            for d in */; do
+              if [ -f "${d}bot.py" ]; then
+                shopt -s dotglob
+                mv "${d}"* .
+                rmdir "${d}" || true
+                break
+              fi
+            done
+          fi
+          rm -f .github/workflows/extract.yml
+          ls -la
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Extract loot-crash-bot.zip contents" || echo "Nothing to commit"
+          git push
