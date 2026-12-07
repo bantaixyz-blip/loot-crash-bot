@@ -1,0 +1,241 @@
+# Loot Crash Bot 🤖🔥
+
+A Telegram bot that watches 8 Indian shopping sites for **crash-price
+deals — 90–95% off, or under ₹100 — and auto-posts them to your
+Telegram channel**. Runs 24×7 on a free Railway server, so your PC
+never needs to stay on. You manage it from your phone on Telegram.
+
+**Channel name: LootCrashIndia — `@LootCrashIndia`**
+(If that username is taken, try `@LootCrashDeals` or `@CrashLootIndia`.
+Keep it short, English, and easy to spell out loud.)
+
+## The v1 rule — pan-India only
+
+**Only post deals anyone in India can order. Do NOT post
+city / store / pincode-specific deals in v1.**
+
+Why: if a deal only works in one city or store, most members click
+it, cannot order it, and leave the channel. A 95%-off deal that
+only 1% of members can buy is worse than no post at all.
+
+How the code enforces it:
+- Every deal has a `pan_india` flag (`checker/base.py`).
+  `is_crash_deal()` returns `False` for any deal with
+  `pan_india=False`, no matter how big the discount is.
+- National sites (Flipkart, Meesho, Amazon, Amazon Minutes) set
+  `pan_india=True` — they deliver across India.
+- Hyperlocal sites (Zepto, Blinkit, Flipkart Minutes, Instamart)
+  set `pan_india=False` — their stock is city/store-limited — so
+  their deals are logged as skipped and never posted in v1.
+- Posts have **no location field** — no pincode, no city, no store
+  in the message. `PINCODE` is not used in v1 at all.
+
+**Location-specific deals are out of scope for v1.** They can be
+added later (v2) with a clear label at the top of the post, e.g.
+"📍 Only for Mumbai" — never without that label. Do not just flip
+`PAN_INDIA_ONLY` off; v2 needs the label in `formatter.py` first.
+
+## The 8 sites
+
+| # | Site | Status in v1 | Pan-India? |
+|---|------|--------------|------------|
+| 1 | Zepto | Checker built, deals **skipped in v1** (hyperlocal) | No — city/store |
+| 2 | Swiggy Instamart | **Stub** — needs Swiggy sign-in (phone OTP), and hyperlocal | No — city/store |
+| 3 | Flipkart Minutes | Checker built, deals **skipped in v1** (hyperlocal) | No — city/store |
+| 4 | Amazon Minutes (Amazon Now / Fresh) | Wrapper over Amazon, last priority | Yes (national) |
+| 5 | Blinkit | Checker built, deals **skipped in v1** (hyperlocal) | No — city/store |
+| 6 | Flipkart | Checker built, posts pan-India deals | Yes |
+| 7 | Amazon India (amazon.in) | Checker built, **last** — see Amazon warning below | Yes |
+| 8 | Meesho | Checker built, posts pan-India deals | Yes |
+
+Priority order in code (`checker/__init__.py`): Zepto, Instamart,
+Flipkart Minutes, Blinkit, Flipkart, Meesho, Amazon Minutes,
+Amazon. The bot stops a round early once it has 5 new deals, so
+Amazon is only hit when the other sites found nothing.
+
+Filter (all sites): discount **≥90% OR sale price ≤ ₹99**, in stock
+only. Change with `MIN_DISCOUNT` / `MAX_PRICE_INR` in Railway.
+No deal is reposted within 24 hours (`DEDUP_HOURS`, SQLite
+`posted.db`).
+
+## ⚠️ Amazon warning — read this before expecting Amazon deals
+
+In real testing on 7 Dec 2026, **every Amazon.in page returned
+503 "Oops! It's rush hour"** — home page, Today's Deals, even a
+plain earphones search — after reloads and 60–120 second waits.
+The block was IP / rate-limiting. No Amazon price, stock or
+delivery could be verified, so no Amazon deal was posted.
+
+That is expected for a scraper, not a bug. This bot handles it by:
+- checking Amazon **last**, once per round, with 5-second gaps,
+- backing off hard on 429/503 instead of retrying in a loop,
+- returning `[]` when blocked, so the other 7 sites still post.
+
+**Preferred Amazon route (v2):** Amazon Product Advertising API
+via your Associates account (`AMAZON_TAG`). That is the legitimate
+way to get live Amazon prices. Do not try to beat the 503 by
+checking faster — that gets the IP blocked for longer.
+
+## Project layout
+
+```
+loot-crash-bot/
+├── bot.py               # main bot: polling/webhook, scheduler, /start /check /test
+├── config.py            # env-var config (no secrets in code)
+├── checker/
+│   ├── base.py          # fetch, price parsing, pan-India + crash-deal filter
+│   ├── zepto.py         # Zepto (hyperlocal - skipped in v1)
+│   ├── instamart.py     # Instamart stub (needs login + hyperlocal)
+│   ├── minutes.py       # Flipkart Minutes (hyperlocal - skipped in v1)
+│   ├── blinkit.py       # Blinkit (hyperlocal - skipped in v1)
+│   ├── flipkart.py      # Flipkart (pan-India)
+│   ├── meesho.py        # Meesho (pan-India)
+│   ├── amazon_minutes.py# Amazon Minutes, wrapper over Amazon
+│   └── amazon.py        # Amazon India (last, slow, often 503)
+├── dedup.py             # SQLite: no repost within 24h
+├── formatter.py         # channel post format (no location field in v1)
+├── affiliate.py         # affiliate link builder (placeholders only)
+├── test_check.py        # run a check WITHOUT posting
+├── requirements.txt
+├── Procfile / railway.json   # Railway deployment
+├── .env.example         # copy to .env for local testing
+└── README.md            # this file
+```
+
+## Step 0 — What you need (5 minutes, all on your phone)
+
+1. A Telegram account.
+2. An EarnKaro account (easiest affiliate route — see Step 4).
+   Direct Amazon / Flipkart affiliate accounts can come later.
+3. A free Railway account (railway.app — sign up with Google/GitHub).
+4. This code on GitHub (upload the `loot-crash-bot` folder).
+
+No real bot token, password or affiliate ID is in this repo — only
+placeholders. Never paste a real token into a public repo.
+
+## Step 1 — Create the channel (2 minutes, on your phone)
+
+1. Telegram → hamburger menu (☰) → **New Channel**.
+2. Name: **LootCrashIndia**, description e.g.
+   "Crash price loot deals — 90% off or under ₹99, pan-India. Affiliate links."
+3. Choose **Public** and set the link to `t.me/LootCrashIndia`.
+   (If taken, use `LootCrashDeals` and update `TELEGRAM_CHANNEL_ID`.)
+4. Add yourself as the first subscriber to finish creation.
+
+## Step 2 — Create the bot with BotFather (2 minutes)
+
+1. In Telegram search, open **@BotFather** → Start.
+2. Send `/newbot`, then a display name (e.g. `Loot Crash Bot`),
+   then a username ending in `bot` (e.g. `lootcrashindia_bot`).
+3. BotFather replies with a **token** like `123456789:AAF...`.
+   Copy it — it is a password. Never share it or post it publicly.
+4. Add the bot to your channel as admin:
+   Channel → ⋮ → Manage Channel → Administrators → Add Admin →
+   search your bot username → grant **only Post Messages**.
+   (A bot that is only a member cannot post — this is the step
+   everyone misses.)
+
+## Step 3 — Deploy on Railway, free (10 minutes, no PC needed)
+
+Railway Free gives $5 of usage a month with no card, and a polling
+bot stays awake because it keeps sending requests to Telegram.
+Render Free is **not** suitable — it sleeps after 15 minutes with
+no traffic. Oracle Always Free (2 small VMs) is the other free
+option, but needs a card and approval can be slow.
+
+1. Push this folder to a GitHub repo (phone: GitHub app, or ask
+   for help uploading it).
+2. railway.app → New Project → Deploy from GitHub → pick the repo.
+3. Railway detects Python from `requirements.txt` and uses
+   `railway.json` (`python bot.py`). No Procfile worker needed
+   beyond what is already here.
+4. In Railway → Variables, add:
+   - `TELEGRAM_BOT_TOKEN` = the token from BotFather
+   - `TELEGRAM_CHANNEL_ID` = `@LootCrashIndia`
+   - (Optional) `CHECK_INTERVAL_MINUTES` = `5`
+   - Leave `PINCODE` empty — not used in v1.
+   - Leave affiliate vars blank until Step 4.
+5. Deploy. In the logs you should see:
+   `Loot Crash Bot starting: channel=@LootCrashIndia, interval=5m,
+   filter=90% off or <=Rs 99, pan-India only`
+6. DM your bot `/start` — it should reply. Then `/test` — it
+   should post the sample deal to the channel. If `/test` works,
+   the whole chain (bot → channel → formatting) works.
+
+## Step 4 — Your affiliate links (this is how you earn)
+
+Without affiliate links the bot still posts, but you earn nothing.
+Start with EarnKaro — it is the easiest for a Telegram channel:
+
+1. Install the EarnKaro app, sign up with your mobile number.
+2. Inside the app, apply for Amazon and Flipkart.
+   EarnKaro pays up to ~10% on Amazon and ~12% on Flipkart, and
+   you can withdraw from ₹10. (Rates change — check the app.)
+3. For now, the bot posts the plain product link and you convert
+   it in the EarnKaro app: paste the product link → copy the
+   "Profit Link" → that is the link to share. Fully automatic
+   EarnKaro conversion needs their API — a v2 feature, not faked
+   here (`affiliate.py` explains this).
+4. Later, direct accounts:
+   - Amazon: `affiliate-program.amazon.in` — free, but you must
+     make **3 qualifying sales within 180 days** or the account
+     closes. Commission 0–8% by category. Make links with the
+     SiteStripe "Get Link" bar; set the tag as `AMAZON_TAG`
+     (e.g. `lootcrash-21`) and the bot appends it to amazon.in links.
+   - Flipkart: `affiliate.flipkart.com` — free, commission 0–8%,
+     payout only after ₹25,000. Direct sign-up opens and closes,
+     so most creators join via EarnKaro / Cuelinks instead.
+5. Always keep the "Affiliate link" line in the post — Amazon and
+   Indian advertising rules require disclosure.
+
+## Step 5 — Test without posting
+
+On your computer (or Railway shell), after
+`pip install -r requirements.txt`:
+
+```bash
+# Print the formatted sample post (no site hit, no Telegram post)
+python test_check.py --sample
+
+# Check one site, one query, without posting
+python test_check.py --site check_flipkart --query earphones
+python test_check.py --site check_zepto --query "usb cable"
+
+# All 8 checkers, one query, without posting
+python test_check.py --all --query earphones
+```
+
+`--sample` also checks the filter: the pan-India sample must pass,
+and the same deal with `pan_india=False` must be rejected.
+
+## Step 6 — Grow the channel and start earning
+
+1. Post 10–20 real crash deals a day, not 100 spam posts.
+   The bot caps itself at 5 new deals per round.
+2. Share `t.me/LootCrashIndia` in WhatsApp groups, friends,
+   Instagram bio. The first 1,000 members are the hardest.
+3. Check EarnKaro / Associates dashboards daily for clicks and
+   orders. Money comes 30–60 days after delivery, not instantly.
+4. Realistic expectation: first month ₹0–500 while you grow.
+   With 5,000+ active members, ₹5,000–20,000/month is possible,
+   depending on how many buy. No earnings are guaranteed.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| Bot doesn't reply to `/start` | Wrong token in Railway Variables, or bot not started. Redeploy, check logs. |
+| `/test` works but no auto posts | Normal on quiet days — the filter is strict (90%+ / under ₹99, pan-India only). Run `/check` and watch the logs. |
+| "Bot is not an admin" / post fails | Re-add the bot as channel admin with Post Messages on. |
+| Amazon returns nothing | Expected — 503 rate-limit (see Amazon warning). Other sites still post. Wait, don't check faster. |
+| Zepto / Blinkit / Minutes return nothing | Expected in v1 — hyperlocal deals are skipped by the pan-India rule. Flipkart / Meesho / Amazon are the posting sites in v1. |
+| Instamart returns nothing | Expected — stub, needs Swiggy sign-in. See `checker/instamart.py`. |
+| Railway free credit runs out | $5/month covers a small polling bot. If it stops, upgrade to the $5/month Hobby plan or a ₹300/month VPS. |
+
+## Out of scope for v1 (later)
+
+- Location-specific deals (city / store / pincode) — needs a clear
+  location label at the top of the post first.
+- Automatic EarnKaro profit-link conversion (needs their API).
+- Amazon Product Advertising API (preferred Amazon route).
+- Price-history checks (to catch inflated MRPs).
