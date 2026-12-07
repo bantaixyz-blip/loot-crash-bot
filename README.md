@@ -78,16 +78,25 @@ checking faster — that gets the IP blocked for longer.
 
 ## EarnKaro auto-conversion — how the bot earns on every post
 
-**Flow:**
+**Flow (verified live 7 Dec 2026 on ek.affiliaters.in/developers):**
 ```
 bot finds a crash deal (Flipkart / Amazon / Meesho / Myntra / Ajio / Croma …)
   -> affiliate.convert_link() calls the EarnKaro converter API
-       POST <EARNKARO_API_URL>  with  Authorization: Bearer <EARNKARO_API_TOKEN>
-       and body {"url": "<product url>"}
-  -> EarnKaro returns a short profit link (fktr.in / fkrt.cc)
+       POST https://ekaro-api.affiliaters.in/api/converter/public
+       Headers: Authorization: Bearer <EARNKARO_API_TOKEN>
+                Content-Type: application/json
+       Body: {"deal": "<product url>", "convert_option": "convert_only"}
+       ("convert_option" is "convert_only" or "convert_share";
+        fallback body if the first fails is {"deal": "<product url>"})
+  -> EarnKaro returns a short profit link (fktr.in / fkrt.cc) — as a
+     profit_link / short_link / converted_url field, or inside
+     converted text — and the code extracts the first fktr.in link
+     from the reply text if needed
   -> bot.py stores it as deal["buy_link"] and formatter.py posts
      THAT link as the "Buy here" link to @LootCrashIndia
 ```
+The old body `{"url": "<product url>"}` is wrong and was replaced
+on 7 Dec 2026 — the API expects `"deal"`, not `"url"`.
 
 **Where the token comes from:**
 EarnKaro.com > Profile > Account Settings > Developer / API Token.
@@ -113,9 +122,9 @@ history or in a chat log is a leaked credential.
   is ever hardcoded or invented.
 
 **If EarnKaro gives you a different endpoint:**
-EarnKaro issues the exact converter URL when API access is
-approved for an account. The default in `config.py` /
-`.env.example` is the public converter
+The endpoint and payload above were verified live on
+ek.affiliaters.in/developers on 7 Dec 2026. The default in
+`config.py` / `.env.example` is the verified converter
 `https://ekaro-api.affiliaters.in/api/converter/public`.
 If your EarnKaro dashboard shows a different URL, set
 `EARNKARO_API_URL` to that URL in Railway Variables — do not

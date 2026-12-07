@@ -92,6 +92,75 @@ def main() -> None:
             assert source == "original"
             assert "fktr.in" not in format_deal(dict(sample_deal()))
         print("EarnKaro OK (mocked failure): falls back to original link.")
+        # 4. Mocked payload shape (verified live 7 Dec 2026 on
+        #    ek.affiliaters.in/developers): the API must be called
+        #    with {"deal": url, "convert_option": "convert_only"},
+        #    NOT {"url": ...}. Also test converted-text extraction
+        #    and the {"deal": url} fallback payload.
+        import json as _json
+        url = sample_deal()["url"]
+        with mock.patch.object(
+                config, "EARNKARO_API_TOKEN", "TESTTOKEN"):
+            # 4a. Primary payload + profit_link key.
+            resp = mock.Mock()
+            resp.status_code = 200
+            resp.text = _json.dumps(
+                {"profit_link": "https://fktr.in/TEST456"})
+            resp.json.return_value = {
+                "profit_link": "https://fktr.in/TEST456"}
+            with mock.patch.object(
+                    affiliate.requests, "post",
+                    return_value=resp) as post:
+                assert affiliate.convert_via_earnkaro(url) == (
+                    "https://fktr.in/TEST456")
+                _, kwargs = post.call_args
+                assert kwargs["json"] == {
+                    "deal": url, "convert_option": "convert_only"}, (
+                    f"payload must be deal+convert_only, got "
+                    f"{kwargs['json']}")
+                assert kwargs["headers"]["Authorization"] == (
+                    "Bearer TESTTOKEN")
+            print("EarnKaro OK (mocked payload): "
+                  '{"deal": url, "convert_option": "convert_only"}.')
+            # 4b. Converted text containing a fktr.in link.
+            resp2 = mock.Mock()
+            resp2.status_code = 200
+            resp2.text = _json.dumps({
+                "converted_text":
+                    "Buy here https://fktr.in/TEXT789 now"})
+            resp2.json.return_value = {
+                "converted_text":
+                    "Buy here https://fktr.in/TEXT789 now"}
+            with mock.patch.object(
+                    affiliate.requests, "post",
+                    return_value=resp2):
+                assert affiliate.convert_via_earnkaro(url) == (
+                    "https://fktr.in/TEXT789")
+            print("EarnKaro OK (mocked text): fktr.in extracted "
+                  "from converted text.")
+            # 4c. First payload returns no link -> fallback
+            #     {"deal": url} is tried and returns a link.
+            resp_no = mock.Mock()
+            resp_no.status_code = 200
+            resp_no.text = _json.dumps({"ok": True})
+            resp_no.json.return_value = {"ok": True}
+            resp_ok = mock.Mock()
+            resp_ok.status_code = 200
+            resp_ok.text = _json.dumps(
+                {"profit_link": "https://fktr.in/FALLBACK1"})
+            resp_ok.json.return_value = {
+                "profit_link": "https://fktr.in/FALLBACK1"}
+            with mock.patch.object(
+                    affiliate.requests, "post",
+                    side_effect=[resp_no, resp_ok]) as post:
+                assert affiliate.convert_via_earnkaro(url) == (
+                    "https://fktr.in/FALLBACK1")
+                assert post.call_args_list[0][1]["json"] == {
+                    "deal": url, "convert_option": "convert_only"}
+                assert post.call_args_list[1][1]["json"] == {
+                    "deal": url}
+            print("EarnKaro OK (mocked fallback): "
+                  '{"deal": url} tried after convert_only.')
         return
 
     if args.all:

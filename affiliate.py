@@ -6,17 +6,23 @@ Flow (v2, implemented here):
     -> EarnKaro returns a short profit link (fktr.in / fkrt.cc)
     -> that profit link is posted as the Buy link to @LootCrashIndia
 
-EarnKaro API (Bearer-token mode):
+EarnKaro API (Bearer-token mode) — VERIFIED LIVE 7 Dec 2026 on
+  ek.affiliaters.in/developers:
   - Token location: EarnKaro.com > Profile > Account Settings >
     Developer / API Token. Copy the Bearer Token string.
-  - Default endpoint (from EarnKaro's public API docs / community
-    docs): POST https://ekaro-api.affiliaters.in/api/converter/public
+  - Endpoint: POST https://ekaro-api.affiliaters.in/api/converter/public
     with header  Authorization: Bearer <EARNKARO_API_TOKEN>
-    and JSON body {"url": "<product url>"}.
-  - The exact endpoint / payload shape is given by EarnKaro when
-    API access is approved for an account. If your dashboard shows
-    a different converter URL, set EARNKARO_API_URL to that URL in
-    Railway Variables - do not edit code for it.
+    and  Content-Type: application/json.
+  - Request body (verified): {"deal": "<text containing the product
+    link>", "convert_option": "convert_only"}.
+    "convert_option" is "convert_only" or "convert_share".
+    Primary payload is {"deal": url, "convert_option": "convert_only"};
+    fallback payload is {"deal": url} (no convert_option).
+  - The old payload {"url": "<product url>"} / {"link": ...} is
+    WRONG and was replaced on 7 Dec 2026 — do not use it.
+  - If your dashboard shows a different converter URL, set
+    EARNKARO_API_URL to that URL in Railway Variables - do not
+    edit code for it.
   - Supported retailers via EarnKaro: Flipkart, Myntra, Ajio,
     Croma (and, via the same converter, other EarnKaro partners
     such as Amazon / Meesho when EarnKaro supports them).
@@ -39,6 +45,7 @@ if it came back from the EarnKaro API in this run and starts
 with http(s).
 """
 import logging
+import re
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 
 import requests
@@ -77,13 +84,55 @@ _LINK_KEYS = (
 )
 
 
+_LINK_RE = re.compile(r"https?://[^\s\"'<>]+")
+
+# Text fields the converter may return the converted deal in
+# (e.g. a message / converted text containing the fktr.in link).
+_TEXT_KEYS = (
+    "converted_text",
+    "converted_deal",
+    "text",
+    "message",
+    "deal",
+    "result",
+)
+
+
+def _extract_link_from_text(text: str) -> str | None:
+    """Extract the first http(s) link from free text.
+
+    Prefer an EarnKaro short link (fktr.in / fkrt.cc) when one is
+    present, otherwise return the first http(s) link found.
+    Returns None when no link is present.
+    """
+    if not isinstance(text, str):
+        return None
+    links = [m.rstrip(".,);]") for m in _LINK_RE.findall(text)]
+    if not links:
+        return None
+    for link in links:
+        if "fktr.in" in link or "fkrt.cc" in link:
+            return link
+    return links[0]
+
+
 def _find_link(obj) -> str | None:
     """Recursively find the first plausible profit-link URL in a JSON body."""
+    if isinstance(obj, str):
+        # Converted text / message containing an embedded link.
+        return _extract_link_from_text(obj)
     if isinstance(obj, dict):
         for key in _LINK_KEYS:
             val = obj.get(key)
             if isinstance(val, str) and val.startswith(("http://", "https://")):
                 return val
+        # Text fields may embed the profit link inside a longer string.
+        for key in _TEXT_KEYS:
+            val = obj.get(key)
+            if isinstance(val, str):
+                found = _extract_link_from_text(val)
+                if found:
+                    return found
         for val in obj.values():
             found = _find_link(val)
             if found:
@@ -124,8 +173,14 @@ def convert_via_earnkaro(url: str) -> str | None:
         "Content-Type": "application/json",
         "Accept": "application/json",
     }
-    # Try the documented payload first, then the common "link" variant.
-    for payload in ({"url": url}, {"link": url}):
+    # Verified payload (ek.affiliaters.in/developers, 7 Dec 2026):
+    # primary {"deal": url, "convert_option": "convert_only"},
+    # fallback {"deal": url}. The old {"url": ...} / {"link": ...}
+    # payloads are wrong and are NOT sent.
+    for payload in (
+        {"deal": url, "convert_option": "convert_only"},
+        {"deal": url},
+    ):
         try:
             resp = requests.post(
                 endpoint, json=payload, headers=headers, timeout=10
@@ -145,12 +200,19 @@ def convert_via_earnkaro(url: str) -> str | None:
                 resp.status_code, url, resp.text[:200],
             )
             continue
+        # Success: the reply may be JSON with a profit-link key, or
+        # converted text containing a fktr.in link, or plain text.
+        link = None
         try:
             data = resp.json()
         except ValueError:
-            log.warning("EarnKaro conversion: non-JSON reply for %s", url)
-            return None
-        link = _find_link(data)
+            data = None
+        if data is not None:
+            link = _find_link(data)
+        if not link:
+            # Fall back to extracting the first link from the raw
+            # response text (covers converted-text replies).
+            link = _extract_link_from_text(resp.text or "")
         if link and link != url:
             log.info("EarnKaro converted %s -> %s", url, link)
             return link
