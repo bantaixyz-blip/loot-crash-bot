@@ -34,10 +34,22 @@ MAX_PRICE_INR = int(os.getenv("MAX_PRICE_INR", "99"))
 # don't rate-limit / block us (Amazon gave 503s for faster checks).
 CHECK_INTERVAL_MINUTES = int(os.getenv("CHECK_INTERVAL_MINUTES", "5"))
 
-# --- Affiliate (optional placeholders - fill in when you have them) ---
-# EarnKaro: paste your EarnKaro profit-link base here if you use it,
-# otherwise leave blank and the bot posts the plain product link
-# with a note to convert it in the EarnKaro app.
+# --- Affiliate (optional - fill in when you have them) ---
+# EarnKaro auto-conversion (v2):
+#   EARNKARO_API_TOKEN = Bearer Token from EarnKaro.com > Profile >
+#   Account Settings > Developer / API Token. Set it in Railway
+#   Variables - NEVER commit it to git. Leave blank to skip the
+#   EarnKaro API call entirely (the bot then posts the fallback link).
+#   EARNKARO_API_URL = converter endpoint. Default is EarnKaro's
+#   public converter; override it only if your EarnKaro dashboard
+#   shows a different URL for your account.
+EARNKARO_API_TOKEN = os.getenv("EARNKARO_API_TOKEN", "")
+EARNKARO_API_URL = os.getenv(
+    "EARNKARO_API_URL",
+    "https://ekaro-api.affiliaters.in/api/converter/public",
+)
+# Legacy EarnKaro tag placeholder - kept for backwards compat,
+# not used by the auto-converter. Leave blank.
 EARNKARO_TAG = os.getenv("EARNKARO_TAG", "")
 AMAZON_TAG = os.getenv("AMAZON_TAG", "")          # e.g. lootcrash-21
 FLIPKART_AFFILIATE_ID = os.getenv("FLIPKART_AFFILIATE_ID", "")

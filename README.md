@@ -76,6 +76,59 @@ via your Associates account (`AMAZON_TAG`). That is the legitimate
 way to get live Amazon prices. Do not try to beat the 503 by
 checking faster — that gets the IP blocked for longer.
 
+## EarnKaro auto-conversion — how the bot earns on every post
+
+**Flow:**
+```
+bot finds a crash deal (Flipkart / Amazon / Meesho / Myntra / Ajio / Croma …)
+  -> affiliate.convert_link() calls the EarnKaro converter API
+       POST <EARNKARO_API_URL>  with  Authorization: Bearer <EARNKARO_API_TOKEN>
+       and body {"url": "<product url>"}
+  -> EarnKaro returns a short profit link (fktr.in / fkrt.cc)
+  -> bot.py stores it as deal["buy_link"] and formatter.py posts
+     THAT link as the "Buy here" link to @LootCrashIndia
+```
+
+**Where the token comes from:**
+EarnKaro.com > Profile > Account Settings > Developer / API Token.
+Copy the Bearer Token string and paste it in **Railway → Variables**
+as `EARNKARO_API_TOKEN`. Never commit it to git, never paste it
+into a public repo, and never send it in a chat — a token in git
+history or in a chat log is a leaked credential.
+
+**Fallback behaviour (the post is never blocked):**
+- No `EARNKARO_API_TOKEN` set → no API call is made at all; the
+  bot posts the fallback link (see below) and logs
+  `no EarnKaro conversion … posting original link`.
+- API fails / times out / 401 / 403 / returns no link → logged
+  (`EarnKaro conversion failed …` / `rejected (401) - check
+  EARNKARO_API_TOKEN`), and the bot posts the fallback link.
+- Fallback: Amazon + `AMAZON_TAG` set → `?tag=<your-tag>` is
+  appended to the amazon.in link. Flipkart / everything else →
+  the original product link (convert it manually in the EarnKaro
+  app — earnkaro.com > Make Links — if you want that one sale
+  tracked).
+- A profit link is only ever used if EarnKaro returned it in
+  that run and it starts with `http(s)`. No fake `fktr.in` link
+  is ever hardcoded or invented.
+
+**If EarnKaro gives you a different endpoint:**
+EarnKaro issues the exact converter URL when API access is
+approved for an account. The default in `config.py` /
+`.env.example` is the public converter
+`https://ekaro-api.affiliaters.in/api/converter/public`.
+If your EarnKaro dashboard shows a different URL, set
+`EARNKARO_API_URL` to that URL in Railway Variables — do not
+edit the code for it. Supported retailers via EarnKaro:
+Flipkart, Myntra, Ajio, Croma (plus other EarnKaro partners
+through the same converter).
+
+**Test it without a live call:**
+`python test_check.py --sample` mocks the EarnKaro call — it
+checks (a) no token → no API call, original link used,
+(b) mocked success → the converted link is the Buy link,
+(c) mocked failure → falls back to the original link.
+
 ## Project layout
 
 ```
@@ -94,8 +147,9 @@ loot-crash-bot/
 │   └── amazon.py        # Amazon India (last, slow, often 503)
 ├── dedup.py             # SQLite: no repost within 24h
 ├── formatter.py         # channel post format (no location field in v1)
-├── affiliate.py         # affiliate link builder (placeholders only)
-├── test_check.py        # run a check WITHOUT posting
+│                        # uses deal["buy_link"] (EarnKaro profit link) when set
+├── affiliate.py         # EarnKaro auto-converter + Amazon-tag / original fallbacks
+├── test_check.py        # run a check WITHOUT posting (incl. mocked EarnKaro test)
 ├── requirements.txt
 ├── Procfile / railway.json   # Railway deployment
 ├── .env.example         # copy to .env for local testing
@@ -152,9 +206,13 @@ option, but needs a card and approval can be slow.
 4. In Railway → Variables, add:
    - `TELEGRAM_BOT_TOKEN` = the token from BotFather
    - `TELEGRAM_CHANNEL_ID` = `@LootCrashIndia`
+   - `EARNKARO_API_TOKEN` = your EarnKaro Bearer Token
+     (EarnKaro.com > Profile > Account Settings > Developer /
+     API Token — see "EarnKaro auto-conversion" above)
    - (Optional) `CHECK_INTERVAL_MINUTES` = `5`
    - Leave `PINCODE` empty — not used in v1.
-   - Leave affiliate vars blank until Step 4.
+   - Leave `AMAZON_TAG` blank until you have a direct Amazon
+     Associates tag; it is only a fallback if EarnKaro fails.
 5. Deploy. In the logs you should see:
    `Loot Crash Bot starting: channel=@LootCrashIndia, interval=5m,
    filter=90% off or <=Rs 99, pan-India only`
@@ -165,27 +223,37 @@ option, but needs a card and approval can be slow.
 ## Step 4 — Your affiliate links (this is how you earn)
 
 Without affiliate links the bot still posts, but you earn nothing.
-Start with EarnKaro — it is the easiest for a Telegram channel:
+The bot now converts links **automatically** via EarnKaro — see
+"EarnKaro auto-conversion" above for the full flow.
 
-1. Install the EarnKaro app, sign up with your mobile number.
-2. Inside the app, apply for Amazon and Flipkart.
-   EarnKaro pays up to ~10% on Amazon and ~12% on Flipkart, and
-   you can withdraw from ₹10. (Rates change — check the app.)
-3. For now, the bot posts the plain product link and you convert
-   it in the EarnKaro app: paste the product link → copy the
-   "Profit Link" → that is the link to share. Fully automatic
-   EarnKaro conversion needs their API — a v2 feature, not faked
-   here (`affiliate.py` explains this).
-4. Later, direct accounts:
+1. Install the EarnKaro app / go to earnkaro.com, sign up with
+   your mobile number. (Sachin's account is already created:
+   User ID 2958285.)
+2. Inside EarnKaro, apply for Amazon and Flipkart.
+   EarnKaro pays up to ~8% on Flipkart and ~4.8% on Amazon
+   (check the app for current rates), and you can withdraw
+   from ₹10. (Rates change — check the app.)
+3. Copy your API Bearer Token: EarnKaro.com > Profile >
+   Account Settings > Developer / API Token. Paste it in
+   Railway → Variables as `EARNKARO_API_TOKEN`. Never commit
+   it to git and never send it in a chat.
+4. The bot then does the rest: every deal it finds is sent to
+   EarnKaro first, the returned `fktr.in` profit link is posted
+   as the Buy link, and if conversion fails the original link
+   is posted instead (never blocked, never a fake link).
+   To convert a link by hand instead: earnkaro.com > Make Links,
+   paste the product link → copy the "Profit Link" → share it.
+5. Later, direct accounts:
    - Amazon: `affiliate-program.amazon.in` — free, but you must
      make **3 qualifying sales within 180 days** or the account
      closes. Commission 0–8% by category. Make links with the
      SiteStripe "Get Link" bar; set the tag as `AMAZON_TAG`
-     (e.g. `lootcrash-21`) and the bot appends it to amazon.in links.
+     (e.g. `lootcrash-21`) and the bot appends it to amazon.in links
+     only when EarnKaro conversion fails.
    - Flipkart: `affiliate.flipkart.com` — free, commission 0–8%,
      payout only after ₹25,000. Direct sign-up opens and closes,
      so most creators join via EarnKaro / Cuelinks instead.
-5. Always keep the "Affiliate link" line in the post — Amazon and
+6. Always keep the "Affiliate link" line in the post — Amazon and
    Indian advertising rules require disclosure.
 
 ## Step 5 — Test without posting
@@ -206,7 +274,10 @@ python test_check.py --all --query earphones
 ```
 
 `--sample` also checks the filter: the pan-India sample must pass,
-and the same deal with `pan_india=False` must be rejected.
+and the same deal with `pan_india=False` must be rejected. It also
+tests the EarnKaro path with a mock (no live API call): no token →
+no call, original link used; mocked success → converted link is
+the Buy link; mocked failure → falls back to the original link.
 
 ## Step 6 — Grow the channel and start earning
 
@@ -231,11 +302,11 @@ and the same deal with `pan_india=False` must be rejected.
 | Zepto / Blinkit / Minutes return nothing | Expected in v1 — hyperlocal deals are skipped by the pan-India rule. Flipkart / Meesho / Amazon are the posting sites in v1. |
 | Instamart returns nothing | Expected — stub, needs Swiggy sign-in. See `checker/instamart.py`. |
 | Railway free credit runs out | $5/month covers a small polling bot. If it stops, upgrade to the $5/month Hobby plan or a ₹300/month VPS. |
+| EarnKaro conversion returns nothing / 401 | Token missing, wrong, or not approved for API access. Check `EARNKARO_API_TOKEN` in Railway Variables (EarnKaro.com > Profile > Account Settings > Developer / API Token). The bot still posts with the original link — check the logs for `EarnKaro conversion failed / rejected`. If your dashboard shows a different converter URL, set `EARNKARO_API_URL` to it. |
 
 ## Out of scope for v1 (later)
 
 - Location-specific deals (city / store / pincode) — needs a clear
   location label at the top of the post first.
-- Automatic EarnKaro profit-link conversion (needs their API).
 - Amazon Product Advertising API (preferred Amazon route).
 - Price-history checks (to catch inflated MRPs).

@@ -17,8 +17,14 @@ def format_deal(deal: dict) -> str:
 
     No location field: v1 posts contain name, price, discount,
     site and buy link only.
+    Buy link: if the deal already carries a converted link
+    (deal["buy_link"], set by bot.py via EarnKaro), use it.
+    Otherwise fall back to make_affiliate_link() (Amazon tag /
+    original link) - never invent a profit link here.
     """
-    link = make_affiliate_link(deal["url"], deal.get("site", ""))
+    link = deal.get("buy_link") or make_affiliate_link(
+        deal["url"], deal.get("site", "")
+    )
     lines = [
         "🔥 <b>CRASH PRICE LOOT</b> 🔥",
         "",

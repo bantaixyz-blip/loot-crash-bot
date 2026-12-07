@@ -11,7 +11,10 @@ Add --live to also verify the filter logic on the results.
 """
 import argparse
 import logging
+from unittest import mock
 
+import affiliate
+import config
 from checker import ALL_CHECKERS
 from checker.base import is_crash_deal, is_pan_india_deal
 from formatter import format_deal, sample_deal
@@ -54,6 +57,41 @@ def main() -> None:
         local = dict(sample_deal(), pan_india=False)
         assert not is_crash_deal(local), "local deal must be rejected"
         print("Filter OK: pan-India sample passes, local copy is rejected.")
+        # --- EarnKaro conversion path (MOCKED - no live API call) ---
+        # 1. With no token set, convert_via_earnkaro must return
+        #    None without making a network call.
+        assert not config.EARNKARO_API_TOKEN, (
+            "unset EARNKARO_API_TOKEN before running --sample, "
+            "or the no-token test is meaningless")
+        assert affiliate.convert_via_earnkaro(
+            sample_deal()["url"]) is None
+        link, source = affiliate.convert_link(
+            sample_deal()["url"], "Flipkart")
+        assert source == "original" and link == sample_deal()["url"], (
+            f"no-token fallback should post the original link, got {source}")
+        print("EarnKaro OK (no token): no API call, original link used.")
+        # 2. Mocked success: the formatter must use the converted
+        #    profit link as the Buy link.
+        with mock.patch.object(
+                affiliate, "convert_via_earnkaro",
+                return_value="https://fktr.in/TEST123") as m:
+            link, source = affiliate.convert_link(
+                sample_deal()["url"], "Flipkart")
+            assert source == "earnkaro" and link == "https://fktr.in/TEST123"
+            assert m.called
+            deal = dict(sample_deal(), buy_link=link)
+            assert "https://fktr.in/TEST123" in format_deal(deal), (
+                "formatter must use the converted profit link")
+        print("EarnKaro OK (mocked): converted link used as Buy link.")
+        # 3. Mocked failure: conversion returning None must fall back
+        #    to the original link, not block the post.
+        with mock.patch.object(
+                affiliate, "convert_via_earnkaro", return_value=None):
+            link, source = affiliate.convert_link(
+                sample_deal()["url"], "Flipkart")
+            assert source == "original"
+            assert "fktr.in" not in format_deal(dict(sample_deal()))
+        print("EarnKaro OK (mocked failure): falls back to original link.")
         return
 
     if args.all:

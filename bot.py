@@ -24,6 +24,7 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 import config
+from affiliate import convert_link
 from checker import ALL_CHECKERS
 from dedup import Dedup
 from formatter import format_deal, sample_deal
@@ -68,7 +69,31 @@ async def check_once(app: Application, dedup: Dedup) -> list[dict]:
 
 
 async def post_deal(app: Application, dedup: Dedup, deal: dict) -> bool:
-    """Post one deal to the channel. Returns True if posted."""
+    """Post one deal to the channel. Returns True if posted.
+
+    Before posting, convert the product link via EarnKaro
+    (convert_link runs the HTTP call in a thread so the event
+    loop is not blocked). If conversion succeeds, the returned
+    profit link is the Buy link. If it fails / no token is set,
+    the original (or Amazon-tagged) link is posted instead and
+    the failure is logged - a failed conversion never blocks
+    the post.
+    """
+    try:
+        buy_link, source = await asyncio.to_thread(
+            convert_link, deal["url"], deal.get("site", "")
+        )
+    except Exception:
+        log.exception("affiliate conversion error for %s", deal["url"])
+        buy_link, source = deal["url"], "original"
+    deal["buy_link"] = buy_link
+    deal["link_source"] = source
+    if source == "earnkaro":
+        log.info("EarnKaro profit link ready for %s", deal["url"])
+    elif source == "original":
+        log.info(
+            "no EarnKaro conversion for %s - posting original link "
+            "(token missing or API failed)", deal["url"])
     try:
         await app.bot.send_message(
             chat_id=config.CHANNEL_ID,
@@ -80,9 +105,9 @@ async def post_deal(app: Application, dedup: Dedup, deal: dict) -> bool:
         log.exception("failed to post %s", deal["url"])
         return False
     dedup.mark_posted(deal["url"])
-    log.info("posted: %s Rs %s (%s%% off) on %s",
+    log.info("posted: %s Rs %s (%s%% off) on %s via %s",
              deal["name"][:60], deal["sale_price"],
-             deal["discount_pct"], deal["site"])
+             deal["discount_pct"], deal["site"], source)
     return True
 
 
@@ -151,9 +176,11 @@ def main() -> None:
         data={"dedup": dedup},
     )
     log.info("Loot Crash Bot starting: channel=%s, interval=%sm, "
-             "filter=%s%% off or <=Rs %s, pan-India only",
+             "filter=%s%% off or <=Rs %s, pan-India only, "
+             "earnkaro=%s",
              config.CHANNEL_ID, config.CHECK_INTERVAL_MINUTES,
-             config.MIN_DISCOUNT, config.MAX_PRICE_INR)
+             config.MIN_DISCOUNT, config.MAX_PRICE_INR,
+             "on" if config.EARNKARO_API_TOKEN else "off (no token)")
 
     if config.WEBHOOK_URL:
         app.run_webhook(
